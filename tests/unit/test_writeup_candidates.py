@@ -20,7 +20,8 @@ def _conn() -> sqlite3.Connection:
             asset_hit INTEGER DEFAULT 0, asset_ids TEXT DEFAULT '', asset_confidence TEXT DEFAULT '',
             has_poc INTEGER DEFAULT 0, poc_lang TEXT DEFAULT '', target_kind TEXT DEFAULT '',
             target_repo TEXT DEFAULT '', target_version TEXT DEFAULT '', target_cve TEXT DEFAULT '',
-            target_product TEXT DEFAULT '', claimed_effect TEXT DEFAULT ''
+            target_product TEXT DEFAULT '', claimed_effect TEXT DEFAULT '',
+            component_hit INTEGER DEFAULT 0, component_ids TEXT DEFAULT '', relevance TEXT DEFAULT ''
         );
         CREATE TABLE writeup_repro_tasks (
             id INTEGER PRIMARY KEY, material_id INTEGER, status TEXT, verdict TEXT

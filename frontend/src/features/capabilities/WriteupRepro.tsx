@@ -563,6 +563,9 @@ function CandidateCard({ item, busy, onCreate }: { item: CandidateRow; busy: boo
       <div className="badges">
         {item.priority ? <Badge tone={PRIORITY_TONE[item.priority] ?? 'slate'}>{priority}</Badge> : <Badge tone="slate">未排序</Badge>}
         {item.asset_hit ? <Badge tone="violet">资产 {item.asset_confidence}</Badge> : null}
+        {item.relevance === "component"
+          ? <Badge tone="amber">组件相关 {item.component_ids}</Badge>
+          : null}
         {item.target_cve ? <Badge tone="sky">{item.target_cve}</Badge> : null}
         {item.has_poc ? <Badge tone="slate">有 PoC</Badge> : null}
         {item.task_id ? <Badge tone="green">已有任务 #{item.task_id}{item.task_verdict ? ` · ${item.task_verdict}` : ''}</Badge> : null}

@@ -656,6 +656,16 @@ CREATE TABLE IF NOT EXISTS capability_eval_reports (
 -- 独立建表而不塞 domain_items.payload_json: 素材列表已是库体积主要来源(7.5GB), 这里一行几百字节,
 -- 出问题 DROP TABLE 即可回滚。判据的唯一实现在 domains/capabilities/writeup_repro/{screener_rules,screener}.py,
 -- 本表只存结论; 结论可复算 = 重跑一遍预筛就能对上。
+CREATE TABLE IF NOT EXISTS threat_components (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    repo_item_id  INTEGER NOT NULL,           -- domain_items.id (threats/target)
+    repo_title    TEXT NOT NULL DEFAULT '',   -- 展示用: org/name
+    component     TEXT NOT NULL,              -- 归一后的组件名(小写)
+    evidence      TEXT NOT NULL DEFAULT '',   -- 公告里的原句片段
+    updated_at    TEXT NOT NULL,
+    UNIQUE(repo_item_id, component)
+);
+CREATE INDEX IF NOT EXISTS idx_threat_components_name ON threat_components(component);
 CREATE TABLE IF NOT EXISTS writeup_repro_candidates (
     material_id     INTEGER PRIMARY KEY,          -- domain_items(id), domain='vulnerabilities'
     screenable      INTEGER NOT NULL DEFAULT 0,   -- 1=可进复现队列
@@ -676,7 +686,10 @@ CREATE TABLE IF NOT EXISTS writeup_repro_candidates (
     -- 还是案例库/OSV/NVD 查出来的; 事后要能分开统计"模型抽出来的"和"反查救回来的"。
     target_cve      TEXT NOT NULL DEFAULT '',     -- 模型指认 + 原文校验过的那个洞
     target_product  TEXT NOT NULL DEFAULT '',     -- 反查得到的产品(vendor:product / npm:vite)
-    target_source   TEXT NOT NULL DEFAULT '',     -- model|db|osv|nvd; 空 = 没定住目标
+    target_source   TEXT NOT NULL DEFAULT '',
+    component_hit   INTEGER NOT NULL DEFAULT 0,   -- 组件相关(2026-12-01)
+    component_ids   TEXT NOT NULL DEFAULT '',      -- 命中的组件名
+    relevance       TEXT NOT NULL DEFAULT '',      -- evidence|component|''     -- model|db|osv|nvd; 空 = 没定住目标
     env_hint        TEXT NOT NULL DEFAULT '',
     claimed_effect  TEXT NOT NULL DEFAULT '',     -- 作者声称的效果(一句话)
     evidence_quote  TEXT NOT NULL DEFAULT '',     -- 支撑上面判断的原文原句
@@ -867,6 +880,17 @@ def init_db(conn: sqlite3.Connection) -> None:
     except Exception: pass
     try: conn.execute("ALTER TABLE writeup_repro_patterns ADD COLUMN backtested_at TEXT NOT NULL DEFAULT ''")
     except Exception: pass
+    # recipe_hint(2026-11-27): 本次是否注入同类 recipe。A/B 实验要能在**同一份 spec** 上
+    # 对照"给提示 / 不给提示", 所以开关落在任务行上, 不用改全局 env。
+    try: conn.execute("ALTER TABLE writeup_repro_tasks ADD COLUMN recipe_hint INTEGER NOT NULL DEFAULT 1")
+    except Exception: pass
+    try: conn.execute("ALTER TABLE writeup_repro_candidates ADD COLUMN component_hit INTEGER NOT NULL DEFAULT 0")
+    except Exception: pass
+    try: conn.execute("ALTER TABLE writeup_repro_candidates ADD COLUMN component_ids TEXT NOT NULL DEFAULT ''")
+    except Exception: pass
+    try: conn.execute("ALTER TABLE writeup_repro_candidates ADD COLUMN relevance TEXT NOT NULL DEFAULT ''")
+    except Exception: pass
+
     try: conn.execute("ALTER TABLE writeup_repro_candidates ADD COLUMN target_source TEXT NOT NULL DEFAULT ''")
     except Exception: pass
     _migrate_results_verdict_labels(conn)

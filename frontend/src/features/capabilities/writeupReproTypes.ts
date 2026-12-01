@@ -461,6 +461,11 @@ export interface CandidateRow {
   target_cve: string;
   target_product: string;
   claimed_effect: string;
+  /** 组件相关: 文章讲的组件出现在跟踪项目的公告里(潜在风险, 不是"受影响") */
+  component_hit: number;
+  component_ids: string;
+  /** evidence=按 CVE 命中的确凿证据 / component=组件相关 / ''=无 */
+  relevance: string;
   title: string | null;
   source_url: string | null;
   task_id: number | null;

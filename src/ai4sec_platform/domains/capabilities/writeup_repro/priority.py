@@ -30,6 +30,8 @@ import sqlite3
 import time
 from typing import Any
 
+from ai4sec_platform.domains.threats import components as components_module
+
 #: CVE 索引与关联表的缓存时间。两次预筛之间隔着几分钟到几小时, 600 秒足够避免每次重算,
 #: 又不至于让新抓的威胁数据一直不可见。
 INDEX_TTL_SECONDS = 600
@@ -128,7 +130,8 @@ def compute(conn: sqlite3.Connection, candidate: dict[str, Any]) -> dict[str, An
     """算一条候选的优先级。返回要写回 ``writeup_repro_candidates`` 的五个字段。"""
     if not int(candidate.get("screenable") or 0):
         return {"asset_hit": 0, "asset_ids": "", "asset_confidence": "", "priority": "",
-                "priority_reason": "不可复现，不参与排序"}
+                "priority_reason": "不可复现，不参与排序",
+                "component_hit": 0, "component_ids": "", "relevance": ""}
 
     cache = _ensure(conn)
     cve = str(candidate.get("target_cve") or "").strip().upper()
@@ -149,6 +152,7 @@ def compute(conn: sqlite3.Connection, candidate: dict[str, Any]) -> dict[str, An
                 "asset_confidence": confidence,
                 "priority": "P0",
                 "priority_reason": f"命中资产（{confidence}）：{'、'.join(names[:3])}",
+                "component_hit": 0, "component_ids": "", "relevance": "evidence",
             }
         eco = sorted({repo for _, repo in repos})
         return {
@@ -157,6 +161,7 @@ def compute(conn: sqlite3.Connection, candidate: dict[str, Any]) -> dict[str, An
             "asset_confidence": "ecosystem",
             "priority": "P0",
             "priority_reason": f"{cve} 出现在生态仓公告里：{'、'.join(eco[:3])}（不代表我司产品受影响）",
+            "component_hit": 0, "component_ids": "", "relevance": "evidence",
         }
 
     declared, kind = _project_or_source_hit(conn, candidate)
@@ -167,15 +172,39 @@ def compute(conn: sqlite3.Connection, candidate: dict[str, Any]) -> dict[str, An
             "asset_confidence": kind,
             "priority": "P0",
             "priority_reason": f"命中用户登记：{'、'.join(declared[:3])}",
+            "component_hit": 0, "component_ids": "", "relevance": "evidence",
+        }
+
+    # 组件相关(2026-12-01): 文章讲的组件, 出现在我们跟踪项目的公告里 —— 说明该项目用过它。
+    # 这是"潜在风险", 与上面按 CVE 编号命中的"确凿证据"分开记(relevance=component)。
+    repo_tail = str(candidate.get("target_repo") or "").split("/")[-1]
+    component_hits = components_module.match_components(
+        conn, [candidate.get("target_product") or "", repo_tail],
+        text=str(candidate.get("title") or "") + " " + str(candidate.get("claimed_effect") or ""))
+    if component_hits:
+        names = [name for name, _ in component_hits][:3]
+        repos = component_hits[0][1][:2]
+        ready = int(candidate.get("has_poc") or 0) and candidate.get("target_repo") and candidate.get("target_version")
+        return {
+            "asset_hit": 0,
+            "asset_ids": "",
+            "asset_confidence": "",
+            "priority": "P1" if ready else "P2",
+            "priority_reason": f"组件相关：{'、'.join(names)}（出现在 {'、'.join(repos)} 的公告里）",
+            "component_hit": 1,
+            "component_ids": "、".join(names),
+            "relevance": "component",
         }
 
     # P1:没有资产关系, 但 PoC / 仓库 / 版本齐全 —— 现在队列的主力就是这一档
     if int(candidate.get("has_poc") or 0) and candidate.get("target_repo") and candidate.get("target_version"):
         return {"asset_hit": 0, "asset_ids": "", "asset_confidence": "", "priority": "P1",
-                "priority_reason": "未命中资产，但 PoC、仓库与版本齐全"}
+                "priority_reason": "未命中资产，但 PoC、仓库与版本齐全",
+                "component_hit": 0, "component_ids": "", "relevance": ""}
 
     return {"asset_hit": 0, "asset_ids": "", "asset_confidence": "", "priority": "P2",
-            "priority_reason": "未命中资产，且 PoC/仓库/版本不全"}
+            "priority_reason": "未命中资产，且 PoC/仓库/版本不全",
+            "component_hit": 0, "component_ids": "", "relevance": ""}
 
 
 def assign(conn: sqlite3.Connection, *, material_ids: list[int] | None = None,
@@ -189,20 +218,25 @@ def assign(conn: sqlite3.Connection, *, material_ids: list[int] | None = None,
     if only_empty:
         where.append("(priority IS NULL OR priority = '')")
     rows = conn.execute(
-        "SELECT material_id, screenable, has_poc, target_repo, target_version, target_cve, target_product"
-        f" FROM writeup_repro_candidates WHERE {' AND '.join(where)}", params,
+        "SELECT c.material_id, c.screenable, c.has_poc, c.target_repo, c.target_version,"
+        "       c.target_cve, c.target_product, c.claimed_effect, d.title"
+        "  FROM writeup_repro_candidates c LEFT JOIN domain_items d ON d.id = c.material_id"
+        f" WHERE {' AND '.join(where)}", params,
     ).fetchall()
     counts = {"P0": 0, "P1": 0, "P2": 0, "": 0}
     for row in rows:
         item = {"material_id": row[0], "screenable": row[1], "has_poc": row[2],
                 "target_repo": row[3], "target_version": row[4], "target_cve": row[5],
-                "target_product": row[6]}
+                "target_product": row[6], "claimed_effect": row[7], "title": row[8]}
         result = compute(conn, item)
         conn.execute(
             "UPDATE writeup_repro_candidates SET asset_hit = ?, asset_ids = ?, asset_confidence = ?,"
-            " priority = ?, priority_reason = ? WHERE material_id = ?",
+            " priority = ?, priority_reason = ?, component_hit = ?, component_ids = ?, relevance = ?"
+            " WHERE material_id = ?",
             (result["asset_hit"], result["asset_ids"], result["asset_confidence"],
-             result["priority"], result["priority_reason"], int(item["material_id"])),
+             result["priority"], result["priority_reason"],
+             result.get("component_hit", 0), result.get("component_ids", ""), result.get("relevance", ""),
+             int(item["material_id"])),
         )
         counts[result["priority"]] = counts.get(result["priority"], 0) + 1
     conn.commit()

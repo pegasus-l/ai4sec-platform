@@ -21,8 +21,10 @@ def _conn() -> sqlite3.Connection:
         CREATE TABLE writeup_repro_candidates (
             material_id INTEGER PRIMARY KEY, screenable INTEGER, has_poc INTEGER,
             target_repo TEXT, target_version TEXT, target_cve TEXT, target_product TEXT,
+            claimed_effect TEXT DEFAULT '',
             asset_hit INTEGER DEFAULT 0, asset_ids TEXT DEFAULT '', asset_confidence TEXT DEFAULT '',
-            priority TEXT DEFAULT '', priority_reason TEXT DEFAULT ''
+            priority TEXT DEFAULT '', priority_reason TEXT DEFAULT '',
+            component_hit INTEGER DEFAULT 0, component_ids TEXT DEFAULT '', relevance TEXT DEFAULT ''
         );
     """)
     return conn
@@ -121,3 +123,41 @@ def test_assign_writes_only_the_priority_columns() -> None:
     rows = {r["material_id"]: r for r in conn.execute("SELECT * FROM writeup_repro_candidates")}
     assert rows[1]["priority"] == "P0" and rows[2]["priority"] == "P1"
     assert rows[1]["screenable"] == 1 and rows[2]["has_poc"] == 1   # 其它列没被动
+
+
+# ---------------------------------------------------------------- 组件相关(2026-12-01)
+
+def _with_components(conn) -> None:  # type: ignore[no-untyped-def]
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS threat_components (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, repo_item_id INTEGER, repo_title TEXT,
+            component TEXT, evidence TEXT DEFAULT '', updated_at TEXT,
+            UNIQUE(repo_item_id, component));
+    """)
+
+
+def test_a_component_hit_is_marked_as_component_relevance() -> None:
+    """文章讲的组件出现在跟踪项目的公告里 —— 潜在风险, 与"按 CVE 命中的确凿证据"分开记。"""
+    conn = _conn()
+    _with_components(conn)
+    conn.execute("INSERT INTO threat_components (repo_item_id, repo_title, component, updated_at)"
+                 " VALUES (1,'Ascend/mstt','mysql','2026-12-01')")
+    conn.commit()
+    out = priority.compute(conn, {"screenable": 1, "has_poc": 1, "target_repo": "github:a/b",
+                                  "target_version": "1.0", "target_product": "MySQL"})
+    assert out["component_hit"] == 1
+    assert out["relevance"] == "component"
+    assert "组件相关" in out["priority_reason"]
+    # 优先级仍衡量"能不能直接跑", 关联强度由 relevance 表达 —— 两个维度不混
+    assert out["priority"] == "P1"
+
+
+def test_an_asset_evidence_hit_is_marked_as_evidence() -> None:
+    conn = _conn()
+    _repo(conn, 10, "openeuler", "kernel", ["CVE-2021-44228"])
+    _asset(conn, 900, "Atlas 350")
+    conn.execute("INSERT INTO threat_links VALUES (10, 900, 'direct')")
+    out = priority.compute(conn, {"screenable": 1, "target_cve": "CVE-2021-44228"})
+    assert out["priority"] == "P0"
+    assert out["relevance"] == "evidence"
+    assert out["component_hit"] == 0

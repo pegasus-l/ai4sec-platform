@@ -13,7 +13,11 @@ import sqlite3
 from typing import Any
 
 PRIORITIES: tuple[str, ...] = ("P0", "P1", "P2")
-_ORDER = "CASE c.priority WHEN 'P0' THEN 0 WHEN 'P1' THEN 1 WHEN 'P2' THEN 2 ELSE 3 END"
+_PRIORITY_ORDER = "CASE c.priority WHEN 'P0' THEN 0 WHEN 'P1' THEN 1 WHEN 'P2' THEN 2 ELSE 3 END"
+#: 关联强度排在优先级前面: 和"我们有什么关系"决定值不值得看, "能不能直接跑"只决定先后。
+#: evidence(确凿: 项目公告里出现过这个 CVE) > component(组件相关: 项目用过这个组件) > 其余。
+_RELEVANCE_ORDER = "CASE c.relevance WHEN 'evidence' THEN 0 WHEN 'component' THEN 1 ELSE 2 END"
+_ORDER = f"{_RELEVANCE_ORDER}, {_PRIORITY_ORDER}"
 
 
 def _where(*, priority: str | None, screenable: bool | None, q: str | None,
@@ -56,7 +60,8 @@ def list_candidates(
         "SELECT c.material_id, c.screenable, c.reject_reason, c.priority, c.priority_reason,"
         "       c.asset_hit, c.asset_ids, c.asset_confidence, c.has_poc, c.poc_lang,"
         "       c.target_kind, c.target_repo, c.target_version, c.target_cve, c.target_product,"
-        "       c.claimed_effect, d.title, d.source_url,"
+        "       c.claimed_effect, c.component_hit, c.component_ids, c.relevance,"
+        "       d.title, d.source_url,"
         "       (SELECT t.id FROM writeup_repro_tasks t WHERE t.material_id = c.material_id"
         "         ORDER BY t.id DESC LIMIT 1) AS task_id,"
         "       (SELECT t.status FROM writeup_repro_tasks t WHERE t.material_id = c.material_id"
