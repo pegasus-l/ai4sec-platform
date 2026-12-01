@@ -289,7 +289,11 @@ def cancel_task(task_id: int, conn: sqlite3.Connection = Depends(get_db)) -> dic
 @router.post("/tasks/{task_id}/run")
 def run_task(
     task_id: int,
-    timeout: int | None = Query(None, ge=120, le=7200, description="本次执行的时间上限(秒)"),
+    timeout: int | None = Query(
+        None, ge=120, le=7200,
+        description="本次执行的时间上限(秒); 省略则按目标类型自动选"
+                    "(自带靶场 15 分钟 / CTF 20 / 包 30 / 源站项目 45)",
+    ),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> dict[str, Any]:
     """真的按 spec 跑一遍。**后台线程执行**, 立刻返回。
@@ -325,7 +329,9 @@ def rerun_task(
     request: Request,
     task_id: int,
     start: bool = Query(True, description="建完直接开跑(新行带着上一遍的 spec)"),
-    timeout: int | None = Query(None, ge=120, le=7200),
+    timeout: int | None = Query(
+        None, ge=120, le=7200,
+        description="省略则按目标类型自动选预算; 显式传入则以此为准"),
     recipe_hint: bool = Query(True, description="本次是否注入同类 recipe(A/B 实验的对照组用 false)"),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> dict[str, Any]:

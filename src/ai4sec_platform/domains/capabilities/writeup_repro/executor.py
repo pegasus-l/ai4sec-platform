@@ -55,6 +55,23 @@ from ai4sec_platform.domains.capabilities.writeup_repro.spec import TEXT_EXCERPT
 #: 单次执行的时间上限。比能力复现(2400s)宽: 编译一个 C 靶机、起数据库、跑构造脚本
 #: 都可能比"起个 Web 服务"慢, 而写死太紧会把"其实能成"的判成环境问题。
 DEFAULT_TIMEOUT = int(os.getenv("WRITEUP_TIMEOUT_SECONDS", "2700"))
+#: 按**目标类型**分的预算(秒)。依据是三批试点的实测分布:
+#: - 纯脚本 / 自带靶场: 大多 1–8 分钟就结束(最快 48 秒), 给 15 分钟足够;
+#: - 包里装(CVE 在某个 pip/npm 包里): 3–20 分钟;
+#: - 源站项目: 要现场 clone + 编译, OpenSSH / MySQL / PHP 这类跑满 25 分钟还不够 —— 给 45 分钟。
+#: 未知类型退回全局默认。**显式传入的 timeout 仍然优先**(重跑时可以手动放宽)。
+BUDGET_BY_KIND: dict[str, int] = {
+    "self_contained": int(os.getenv("WRITEUP_BUDGET_SELF_CONTAINED", "900")),
+    "ctf": int(os.getenv("WRITEUP_BUDGET_CTF", "1200")),
+    "package": int(os.getenv("WRITEUP_BUDGET_PACKAGE", "1800")),
+    "oss_repo": int(os.getenv("WRITEUP_BUDGET_OSS_REPO", "2700")),
+}
+
+
+def budget_seconds(task: dict[str, Any] | None) -> int:
+    """这条任务该给多久。按目标类型选档, 注释里写的是实测依据。"""
+    kind = str((task or {}).get("target_kind") or "").strip().lower()
+    return BUDGET_BY_KIND.get(kind, DEFAULT_TIMEOUT)
 #: 通道超时后的宽限期: opencode serve 的 POST 会一直挂着直到 agent 结束, 客户端超时
 #: **不代表 agent 停了**(能力复现实测它会继续跑)。所以到点后再等一段, 而不是立刻中止。
 GRACE_SECONDS = int(os.getenv("WRITEUP_GRACE_SECONDS", "600"))
@@ -551,7 +568,15 @@ def start_task(task_id: int, *, timeout: int | None = None) -> bool:
     name = f"writeup-{int(task_id)}"
     if any((t.name or "") == name and t.is_alive() for t in threading.enumerate()):
         return False
-    budget = int(timeout or DEFAULT_TIMEOUT)
+    if timeout is not None:
+        budget = int(timeout)
+    else:
+        conn = _connect()
+        try:
+            task = tasks.get_task(conn, int(task_id)) or {}
+        finally:
+            conn.close()
+        budget = budget_seconds(task)
     thread = threading.Thread(
         target=_run_task, args=(int(task_id), budget), name=name, daemon=True,
     )
@@ -707,6 +732,8 @@ def _run_task_body(task_id: int, timeout: int) -> None:
 
     if task["status"] in tasks.TERMINAL_STATES:
         return
+    _log(task_id, f"执行预算 {max(1, int(timeout) // 60)} 分钟"
+                  f"(目标类型 {str(task.get('target_kind') or '未知')})")
     spec = task.get("spec_json") if isinstance(task.get("spec_json"), dict) else {}
     if not spec.get("steps"):
         _log(task_id, "✗ 任务没有可执行的 spec, 先调 POST /tasks/{id}/spec 生成")

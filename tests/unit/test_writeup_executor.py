@@ -638,3 +638,45 @@ def test_running_task_can_be_cancelled_and_queued_task_can_be_blocked() -> None:
     conn.commit()
     tasks.transition(conn, 2, "blocked", verdict="blocked", failure_reason="online_target")
     assert tasks.get_task(conn, 2)["status"] == "blocked"
+
+
+# ---------------------------------------------------------------- 按目标类型的执行预算(2026-12-01)
+
+def test_budget_follows_the_target_kind() -> None:
+    """实测: 自带靶场 1–8 分钟就结束, 源站项目编译要跑满 25 分钟还不够。"""
+    assert executor.budget_seconds({"target_kind": "self_contained"}) == 900
+    assert executor.budget_seconds({"target_kind": "ctf"}) == 1200
+    assert executor.budget_seconds({"target_kind": "package"}) == 1800
+    assert executor.budget_seconds({"target_kind": "oss_repo"}) == 2700
+
+
+def test_an_unknown_kind_falls_back_to_the_global_default() -> None:
+    assert executor.budget_seconds({}) == executor.DEFAULT_TIMEOUT
+    assert executor.budget_seconds({"target_kind": "weird"}) == executor.DEFAULT_TIMEOUT
+
+
+def test_the_budget_increases_with_compile_risk() -> None:
+    """档位必须单调: 自带靶场 < 包 < 源站项目 —— 否则就是拍脑袋。"""
+    assert (executor.budget_seconds({"target_kind": "self_contained"})
+            < executor.budget_seconds({"target_kind": "package"})
+            < executor.budget_seconds({"target_kind": "oss_repo"}))
+
+
+def test_an_explicit_timeout_still_wins(monkeypatch: pytest.MonkeyPatch) -> None:
+    """重跑时手动放宽预算仍然有效 —— 自动分档只是默认值。"""
+    captured: dict = {}
+
+    class _Thread:
+        def __init__(self, *, target, args, name, daemon):  # noqa: ARG002
+            captured["args"] = args
+
+        def start(self) -> None:
+            captured["started"] = True
+
+        def is_alive(self) -> bool:
+            return False
+
+    monkeypatch.setattr(executor.threading, "Thread", _Thread)
+    monkeypatch.setattr(executor, "_connect", lambda: (_ for _ in ()).throw(AssertionError("不该查库")))
+    assert executor.start_task(9, timeout=3600) is True
+    assert captured["args"] == (9, 3600)
