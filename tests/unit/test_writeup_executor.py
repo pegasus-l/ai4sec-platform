@@ -680,3 +680,40 @@ def test_an_explicit_timeout_still_wins(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(executor, "_connect", lambda: (_ for _ in ()).throw(AssertionError("不该查库")))
     assert executor.start_task(9, timeout=3600) is True
     assert captured["args"] == (9, 3600)
+
+
+# ---------------------------------------------------------------- 重型编译档(2026-12-01)
+
+def test_an_oss_repo_with_build_commands_gets_an_hour() -> None:
+    """实测 OpenSSH 用掉 44.6 分钟贴着 45 分钟上限, MySQL 24 分钟 —— 构建类单独一档。"""
+    task = {"target_kind": "oss_repo",
+            "spec_json": {"steps": [{"run": "./configure --prefix=/tmp/x"}, {"run": "make -j4"}]}}
+    assert executor.has_build_step(task) is True
+    assert executor.budget_seconds(task) == executor.HEAVY_BUILD_BUDGET
+
+
+def test_an_oss_repo_without_build_stays_at_45_minutes() -> None:
+    task = {"target_kind": "oss_repo",
+            "spec_json": {"steps": [{"run": "python3 poc.py"}]}}
+    assert executor.has_build_step(task) is False
+    assert executor.budget_seconds(task) == executor.BUDGET_BY_KIND["oss_repo"]
+
+
+def test_a_single_gcc_compile_is_not_heavy() -> None:
+    """编译一个 PoC 是秒级, 不该升档 —— 判据只看 make/configure 这类"构建整个工程"。"""
+    task = {"target_kind": "oss_repo",
+            "spec_json": {"steps": [{"run": "gcc -o poc poc.c && ./poc"}]}}
+    assert executor.has_build_step(task) is False
+
+
+def test_build_detection_also_looks_at_target_setup() -> None:
+    task = {"target_kind": "oss_repo",
+            "spec_json": {"target": {"setup": ["cmake -S . -B build && cmake --build build"]},
+                          "steps": []}}
+    assert executor.has_build_step(task) is True
+
+
+def test_a_package_target_does_not_escalate_even_with_make() -> None:
+    """只有源站项目才升档; 包类任务即便写 make 也按 30 分钟走(它的构建通常很小)。"""
+    task = {"target_kind": "package", "spec_json": {"steps": [{"run": "make"}]}}
+    assert executor.budget_seconds(task) == executor.BUDGET_BY_KIND["package"]

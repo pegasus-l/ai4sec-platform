@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -68,9 +69,41 @@ BUDGET_BY_KIND: dict[str, int] = {
 }
 
 
+#: "重型编译"档(2026-12-01): 源站项目里**现场构建整个工程**的, 45 分钟可能刚好用完 ——
+#: 实测 OpenSSH 用掉 44.6 分钟贴着上限, MySQL 24 分钟。判据只看**构建类命令**,
+#: 单个 gcc 编译一个 PoC 不算(那是秒级), 只有 make/cmake/configure 这一档才升。
+HEAVY_BUILD_BUDGET = int(os.getenv("WRITEUP_BUDGET_HEAVY_BUILD", "3600"))
+_BUILD_COMMAND = re.compile(
+    r"(^|[\s;&|])(?:\./configure|make|gmake|cmake|ninja|"
+    r"cargo\s+build|go\s+build|mvn|gradlew|npm\s+run\s+build|yarn\s+build)\b",
+    re.I,
+)
+
+
+def has_build_step(task: dict[str, Any] | None) -> bool:
+    """spec 里有没有"构建整个工程"的命令。只看要执行的内容, 不看原文摘录。"""
+    spec = (task or {}).get("spec_json") or {}
+    if not isinstance(spec, dict):
+        return False
+    parts: list[str] = []
+    target = spec.get("target") if isinstance(spec.get("target"), dict) else {}
+    parts.extend(str(x) for x in (target.get("setup") or []))
+    for step in spec.get("steps") or []:
+        if isinstance(step, dict):
+            parts.append(str(step.get("run") or ""))
+    return bool(_BUILD_COMMAND.search("\n".join(parts)))
+
+
 def budget_seconds(task: dict[str, Any] | None) -> int:
-    """这条任务该给多久。按目标类型选档, 注释里写的是实测依据。"""
-    kind = str((task or {}).get("target_kind") or "").strip().lower()
+    """这条任务该给多久。
+
+    档位: 自带靶场 15 / CTF 20 / 包 30 / 源站项目 45; **源站项目里带构建命令的 60**。
+    依据见 BUDGET_BY_KIND 与 HEAVY_BUILD_BUDGET 的注释(都是实测)。
+    """
+    task = task or {}
+    kind = str(task.get("target_kind") or "").strip().lower()
+    if kind == "oss_repo" and has_build_step(task):
+        return HEAVY_BUILD_BUDGET
     return BUDGET_BY_KIND.get(kind, DEFAULT_TIMEOUT)
 #: 通道超时后的宽限期: opencode serve 的 POST 会一直挂着直到 agent 结束, 客户端超时
 #: **不代表 agent 停了**(能力复现实测它会继续跑)。所以到点后再等一段, 而不是立刻中止。
@@ -732,8 +765,9 @@ def _run_task_body(task_id: int, timeout: int) -> None:
 
     if task["status"] in tasks.TERMINAL_STATES:
         return
-    _log(task_id, f"执行预算 {max(1, int(timeout) // 60)} 分钟"
-                  f"(目标类型 {str(task.get('target_kind') or '未知')})")
+    _kind = str(task.get('target_kind') or '未知')
+    _heavy = " · 重型编译" if _kind == "oss_repo" and has_build_step(task) else ""
+    _log(task_id, f"执行预算 {max(1, int(timeout) // 60)} 分钟(目标类型 {_kind}{_heavy})")
     spec = task.get("spec_json") if isinstance(task.get("spec_json"), dict) else {}
     if not spec.get("steps"):
         _log(task_id, "✗ 任务没有可执行的 spec, 先调 POST /tasks/{id}/spec 生成")
