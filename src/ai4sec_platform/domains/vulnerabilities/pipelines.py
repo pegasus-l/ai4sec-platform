@@ -110,6 +110,33 @@ def vulnerability_full_discovery_pipeline() -> PipelineDefinition:
     )
 
 
+def vulnerability_writeup_feed_pipeline() -> PipelineDefinition:
+    """writeup 专源采集链(2026-12-14)。
+
+    与全网搜索链的**唯一区别是第一步**: 这里不搜关键词, 直接读订阅源(RSS/列表页)。
+    下游四个步骤与搜索链完全相同 —— 候选形态一致, 所以评审口径、素材标准都没变。
+
+    最后一步直接跑**写复现预筛**: 这条链的目的就是"更快拿到可复现候选", 分开跑会让
+    指标口径对不上(素材通过率要能按源统计)。
+    """
+    from ai4sec_platform.pipelines.steps.writeup_feeds import CollectWriteupFeedCandidatesStep
+    from ai4sec_platform.pipelines.steps.writeup_repro import ScreenWriteupMaterialsStep
+
+    return PipelineDefinition(
+        name="vulnerabilities.writeup_feed_pipeline",
+        domain="vulnerabilities",
+        steps=[
+            CollectWriteupFeedCandidatesStep(),
+            CrawlCandidatePagesStep(),
+            ExtractCrawledContentStep(),
+            ReviewCrawledMaterialsStep(),
+            DrillDownAcceptedMaterialsStep(),
+            BuildAcceptedVulnerabilityMaterialsStep(),
+            ScreenWriteupMaterialsStep(),
+        ],
+    )
+
+
 def vulnerability_case_ingest_pipeline() -> PipelineDefinition:
     """案例库的采集链路(2026-10-19 起,P3)。
 

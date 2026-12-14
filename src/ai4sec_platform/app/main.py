@@ -224,6 +224,8 @@ _PIPELINE_RETRY_WHITELIST = {
     # 项目自有源(2026-10-20,P5b)排 04:30:04:00 的主链路实测常跑到半小时以上,
     # 与上面两条同理 —— 抢不到锁就每 10 分钟重入,名义时刻只是起点。
     "vulnerabilities.project_buglist_pipeline",
+    # writeup 专源(2026-12-14): 与上面三条同理, 名义 06:00, 实际"锁一空就跑"。
+    "vulnerabilities.writeup_feed_pipeline",
 }
 _PIPELINE_RETRY_DELAY_SECONDS = 10 * 60
 _PIPELINE_RETRY_MAX = 24  # 10min x 24 = 4h 重试窗口, 仍无锁则放弃当日
@@ -400,6 +402,9 @@ def create_app() -> FastAPI:
     # 真正的保障同样是白名单的「锁忙每 10 分钟重入」。排独立 pipeline 而不是并进主链路,
     # 是因为它逐项目打第三方页面(慢、可能限流),失败只影响项目关联。
     scheduler.add_job(_run_pipeline_job, CronTrigger(hour=4, minute=30, timezone="Asia/Shanghai"), args=['vulnerabilities.project_buglist_pipeline', {}], id='vuln-project-sources', name='vuln-project-sources(daily 04:30)', replace_existing=True)
+    # writeup 专源(2026-12-14): 06:00 起跑, 与 04:00/04:30 的两条错开; 抢不到锁就按白名单每
+    # 10 分钟重入(夜跑批实测能占到 05:41)。
+    scheduler.add_job(_run_pipeline_job, CronTrigger(hour=6, minute=0, timezone="Asia/Shanghai"), args=['vulnerabilities.writeup_feed_pipeline', {}], id='vuln-writeup-feeds', name='vuln-writeup-feeds(daily 06:00)', replace_existing=True)
     scheduler.add_job(_reap_repro_tasks, IntervalTrigger(minutes=5), id='repro-reap', name='repro-watchdog(5min)', replace_existing=True)
     scheduler.add_job(_reap_stale_pipeline_runs, IntervalTrigger(minutes=5), id='pipeline-reap', name='pipeline-watchdog(5min)', replace_existing=True)
     # 僵尸回收(60s):浏览器子进程正常退出却没人 wait,会一直占着容器的 pids 名额,

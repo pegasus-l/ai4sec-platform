@@ -1,0 +1,35 @@
+# writeup 专源(2026-12-14): 直接订阅"会写清漏洞前因后果"的站点, 不走全网搜索。
+#
+# 为什么单列一份配置: 源的好坏要能单独调、单独关; 每条的 `limit` 是"每天最多收几篇",
+# 防止某个高产站点把当天预算吃光。
+#
+# 加新源只需加一条: name 会作为 domain_items.source 后缀(writeup_feed:<name>)入库,
+# 便于事后按源统计通过率。
+feeds:
+  - name: watchtowr            # 漏洞研究博客, 几乎每篇一个 CVE
+    url: https://www.watchtowr.com/rss/
+    enabled: true
+    limit: 20
+  - name: "0xdf"                 # HTB / CTF writeup 专站(题解风格, 过程写得很细)
+    url: https://0xdf.gitlab.io/feed.xml
+    enabled: true
+    limit: 20
+  - name: ctftime              # CTF 题解聚合
+    url: https://ctftime.org/writeups/rss/
+    enabled: true
+    limit: 20
+  - name: infosecwriteups      # InfoSec Writeups 专刊
+    url: https://infosecwriteups.com/feed
+    enabled: true
+    limit: 20
+  - name: projectzero          # Google Project Zero
+    url: https://googleprojectzero.blogspot.com/feeds/posts/default?alt=rss
+    enabled: true
+    limit: 10
+  - name: portswigger          # PortSwigger Research
+    url: https://portswigger.net/research/rss
+    enabled: true
+    limit: 10
+
+# 只收最近 N 天发布的; 首次接入也不回填全部历史。
+max_age_days: 21
